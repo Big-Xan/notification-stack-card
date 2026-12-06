@@ -1348,7 +1348,10 @@ test('S3 expand_to: left with a short row keeps it against the right edge of the
   const el = mount({ layout: 'horizontal', expand_to: 'left', item_width: 200, keep_expanded: 'always', alerts: [{ id: 'a', entity: 'binary_sensor.a' }, { id: 'b', entity: 'binary_sensor.b' }] }, hass);
   el.style.width = '700px';
   await tick(50); await frames();
-  const cardW = el.shadowRoot.querySelector('.scroller').clientWidth;
+  // The scroller's content box: its padding sits around the row, not in it.
+  const sc = el.shadowRoot.querySelector('.scroller');
+  const cs = getComputedStyle(sc);
+  const cardW = sc.clientWidth - parseFloat(cs.paddingLeft) - parseFloat(cs.paddingRight);
   const px = el._alerts.map((a) => parseFloat(el._items.get(a.id).style.getPropertyValue('--px')));
   return { first: px[0] + 200 === cardW, second: px[1] === cardW - 408, row: parseFloat(el._stack.style.width) === cardW };
 }, (r) => eq(r, { first: true, second: true, row: true }));
@@ -2698,6 +2701,503 @@ test('AU39c (control) a notification message off the page leaves another card\'s
   return { hid, d: rec };
 }, (r) => eq(r, { hid: true, d: ['sensor.d@2026-11-01T10:01:00Z'] }));
 
+// ---------- 1.0 batch 1: group headings, group clear, "more below" chevrons ----------
+test('GH1 stack: false with 2+ alerts: one heading (no fold), its cards together under it, without their group label', async () => {
+  const s = { 'binary_sensor.a': st('binary_sensor.a', 'on', {}, '2026-11-01T10:02:00Z'), 'binary_sensor.b': st('binary_sensor.b', 'on', {}, '2026-11-01T10:03:00Z'), 'binary_sensor.c': st('binary_sensor.c', 'on', {}, '2026-11-01T10:01:00Z') };
+  const el = mount({ sort: 'time', keep_expanded: 'always', groups: [{ id: 'g', name: 'Grp', stack: false }],
+    alerts: [{ id: 'a', entity: 'binary_sensor.a' }, { id: 'b', entity: 'binary_sensor.b', group: 'g' }, { id: 'c', entity: 'binary_sensor.c', group: 'g' }] }, makeHass(s));
+  await tick(30); await frames();
+  const item = (k) => el._items.get(`${k}:binary_sensor.${k}`);
+  const y = (k) => parseFloat(item(k).style.getPropertyValue('--y'));
+  const heads = [...el.shadowRoot.querySelectorAll('.gh:not(.off)')];
+  const hy = heads[0] ? parseFloat(heads[0].style.getPropertyValue('--y')) : NaN;
+  return { heads: heads.map((h) => h.dataset.gid), fold: !!heads[0]?.querySelector('.fold'), count: heads[0]?.querySelector('.count')?.textContent ?? null,
+    ingroup: ['a', 'b', 'c'].map((k) => item(k).classList.contains('ingroup')), order: hy < y('b') && y('b') < y('c') && y('c') < y('a') };
+}, (r) => eq(r, { heads: ['g'], fold: false, count: '2', ingroup: [false, true, true], order: true }));
+
+test('GH2 (control) stack: false with show_header: false: no heading, the alerts sorted among the others as before', async () => {
+  const s = { 'binary_sensor.a': st('binary_sensor.a', 'on', {}, '2026-11-01T10:02:00Z'), 'binary_sensor.b': st('binary_sensor.b', 'on', {}, '2026-11-01T10:03:00Z'), 'binary_sensor.c': st('binary_sensor.c', 'on', {}, '2026-11-01T10:01:00Z') };
+  const el = mount({ sort: 'time', keep_expanded: 'always', groups: [{ id: 'g', name: 'Grp', stack: false, show_header: false }],
+    alerts: [{ id: 'a', entity: 'binary_sensor.a' }, { id: 'b', entity: 'binary_sensor.b', group: 'g' }, { id: 'c', entity: 'binary_sensor.c', group: 'g' }] }, makeHass(s));
+  await tick(30); await frames();
+  const item = (k) => el._items.get(`${k}:binary_sensor.${k}`);
+  const y = (k) => parseFloat(item(k).style.getPropertyValue('--y'));
+  return { heads: el.shadowRoot.querySelectorAll('.gh').length, ingroup: ['a', 'b', 'c'].some((k) => item(k).classList.contains('ingroup')), order: y('b') < y('a') && y('a') < y('c') };
+}, (r) => eq(r, { heads: 0, ingroup: false, order: true }));
+
+test('GH3 (control) stack: false with one of its alerts showing: no heading', async () => {
+  const s = { 'binary_sensor.a': st('binary_sensor.a', 'on'), 'binary_sensor.b': st('binary_sensor.b', 'on'), 'binary_sensor.c': st('binary_sensor.c', 'off') };
+  const el = mount({ keep_expanded: 'always', groups: [{ id: 'g', name: 'Grp', stack: false }],
+    alerts: [{ id: 'a', entity: 'binary_sensor.a' }, { id: 'b', entity: 'binary_sensor.b', group: 'g' }, { id: 'c', entity: 'binary_sensor.c', group: 'g' }] }, makeHass(s));
+  await tick(30); await frames();
+  return { shown: ids(el).length, heads: el.shadowRoot.querySelectorAll('.gh').length };
+}, (r) => eq(r, { shown: 2, heads: 0 }));
+
+test('GH4 side by side: a stack: false heading spans its group\'s columns, opening right and left', async () => {
+  const s = { 'binary_sensor.a': st('binary_sensor.a', 'on', {}, '2026-11-01T10:02:00Z'), 'binary_sensor.b': st('binary_sensor.b', 'on', {}, '2026-11-01T10:03:00Z'), 'binary_sensor.c': st('binary_sensor.c', 'on', {}, '2026-11-01T10:01:00Z') };
+  const out = {};
+  for (const expand_to of ['right', 'left']) {
+    const el = mount({ sort: 'time', keep_expanded: 'always', layout: 'horizontal', item_width: 200, expand_to, groups: [{ id: 'g', name: 'Grp', stack: false }],
+      alerts: [{ id: 'a', entity: 'binary_sensor.a' }, { id: 'b', entity: 'binary_sensor.b', group: 'g' }, { id: 'c', entity: 'binary_sensor.c', group: 'g' }] }, makeHass(s));
+    el.style.width = '700px';
+    await tick(30); await frames();
+    const item = (k) => el._items.get(`${k}:binary_sensor.${k}`);
+    const px = (e) => parseFloat(e.style.getPropertyValue('--px'));
+    const y = (k) => parseFloat(item(k).style.getPropertyValue('--y'));
+    const head = el.shadowRoot.querySelector('.gh:not(.off)');
+    out[expand_to] = { w: head ? parseFloat(head.style.width) : null, x: head ? px(head) === Math.min(px(item('b')), px(item('c'))) : false, below: y('b') > 0 && y('b') === y('c') && y('a') === 0 };
+    el.remove();
+  }
+  return out;
+}, (r) => eq(r, { right: { w: 408, x: true, below: true }, left: { w: 408, x: true, below: true } }));
+
+test('GH5 the closed stack shows no group heading', async () => {
+  const s = { 'binary_sensor.a': st('binary_sensor.a', 'on'), 'binary_sensor.b': st('binary_sensor.b', 'on'), 'binary_sensor.c': st('binary_sensor.c', 'on') };
+  const el = mount({ groups: [{ id: 'g', name: 'Grp', stack: false }],
+    alerts: [{ id: 'a', entity: 'binary_sensor.a' }, { id: 'b', entity: 'binary_sensor.b', group: 'g' }, { id: 'c', entity: 'binary_sensor.c', group: 'g' }] }, makeHass(s));
+  await tick(30); await frames();
+  const closed = el.shadowRoot.querySelectorAll('.gh:not(.off)').length;
+  el._setExpanded(true);
+  await frames();
+  return { closed, open: el.shadowRoot.querySelectorAll('.gh:not(.off)').length };
+}, (r) => eq(r, { closed: 0, open: 1 }));
+
+test('GH6 editor: "Show a heading" only while the group lists open, and written only when off', async () => {
+  const ed = document.createElement('notification-stack-card-editor');
+  ed.hass = makeHass({});
+  ed.setConfig({ type: 'custom:notification-stack-card', groups: [{ id: 'g', name: 'G' }] });
+  document.body.appendChild(ed);
+  await tick(50);
+  let out;
+  ed.addEventListener('config-changed', (e) => { out = e.detail.config; ed.setConfig(out); });
+  const form = () => [...ed.shadowRoot.querySelectorAll('ha-form')].find((f) => JSON.stringify(f.schema).includes('"name":"stack"'));
+  const has = () => JSON.stringify(form().schema).includes('"name":"show_heading"');
+  const before = has();
+  form().emit({ ...form().data, stack: false });
+  await tick(5);
+  const shown = has();
+  form().emit({ ...form().data, show_heading: false });
+  await tick(5);
+  const off = out.groups[0];
+  form().emit({ ...form().data, show_heading: true });
+  await tick(5);
+  const on = out.groups[0];
+  ed.setConfig({ type: 'custom:notification-stack-card', group_stacks: false, groups: [{ id: 'g', name: 'G' }] });
+  await tick(5);
+  return { before, shown, off, on, cardOff: has() };
+}, (r) => eq(r, { before: false, shown: true, off: { id: 'g', name: 'G', stack: false, show_header: false }, on: { id: 'g', name: 'G', stack: false }, cardOff: true }));
+
+test('GH7 group_stacks: false: each group with 2+ alerts gets a heading; show_header: false turns a group\'s own off', async () => {
+  const s = {};
+  ['a', 'b', 'c', 'd'].forEach((k) => (s[`binary_sensor.${k}`] = st(`binary_sensor.${k}`, 'on')));
+  const el = mount({ keep_expanded: 'always', group_stacks: false, groups: [{ id: 'g1', name: 'One' }, { id: 'g2', name: 'Two', show_header: false }],
+    alerts: [{ id: 'a', entity: 'binary_sensor.a', group: 'g1' }, { id: 'b', entity: 'binary_sensor.b', group: 'g1' }, { id: 'c', entity: 'binary_sensor.c', group: 'g2' }, { id: 'd', entity: 'binary_sensor.d', group: 'g2' }] }, makeHass(s));
+  await tick(30); await frames();
+  const item = (k) => el._items.get(`${k}:binary_sensor.${k}`);
+  return { heads: [...el.shadowRoot.querySelectorAll('.gh:not(.off)')].map((h) => h.dataset.gid), fold: !!el.shadowRoot.querySelector('.gh .fold'),
+    ingroup: ['a', 'b', 'c', 'd'].map((k) => item(k).classList.contains('ingroup')) };
+}, (r) => eq(r, { heads: ['g1'], fold: false, ingroup: [true, true, false, false] }));
+
+test('GC1 the X on an open sub-stack\'s heading asks first, then clears only that group; the list stays open', async () => {
+  const s = {};
+  ['a', 'b', 'c', 'd'].forEach((k) => (s[`binary_sensor.${k}`] = st(`binary_sensor.${k}`, 'on')));
+  const el = mount({ keep_expanded: 'always', groups: [{ id: 'g', name: 'Grp' }],
+    alerts: [{ id: 'a', entity: 'binary_sensor.a' }, { id: 'd', entity: 'binary_sensor.d' }, { id: 'b', entity: 'binary_sensor.b', group: 'g' }, { id: 'c', entity: 'binary_sensor.c', group: 'g' }] }, makeHass(s));
+  await tick(30); await frames();
+  el._setGroupOpen('g', true);
+  await frames();
+  const x = () => el.shadowRoot.querySelector('.gh[data-gid="g"] [data-gclear]');
+  x().click();
+  await frames();
+  const asked = { text: x().textContent, shown: ids(el).length };
+  x().click();
+  await frames();
+  return { asked, after: ids(el).sort(), expanded: el._expanded, stored: Object.keys(JSON.parse(localStorage.getItem('nsc-dismissed:default') || '{}')).sort() };
+}, (r) => eq(r, { asked: { text: 'Clear?', shown: 4 }, after: ['a:binary_sensor.a', 'd:binary_sensor.d'], expanded: true, stored: ['b:binary_sensor.b', 'c:binary_sensor.c'] }));
+
+test('GC2 the X on a stack: false heading clears that group, keeping the rest open', async () => {
+  const s = {};
+  ['a', 'b', 'c', 'd'].forEach((k) => (s[`binary_sensor.${k}`] = st(`binary_sensor.${k}`, 'on')));
+  const el = mount({ groups: [{ id: 'g', name: 'Grp', stack: false }],
+    alerts: [{ id: 'a', entity: 'binary_sensor.a' }, { id: 'd', entity: 'binary_sensor.d' }, { id: 'b', entity: 'binary_sensor.b', group: 'g' }, { id: 'c', entity: 'binary_sensor.c', group: 'g' }] }, makeHass(s));
+  await tick(30);
+  el._setExpanded(true);
+  await frames();
+  const x = () => el.shadowRoot.querySelector('.gh[data-gid="g"] [data-gclear]');
+  x().click(); await frames(); x().click(); await frames();
+  return { after: ids(el).sort(), expanded: el._expanded };
+}, (r) => eq(r, { after: ['a:binary_sensor.a', 'd:binary_sensor.d'], expanded: true }));
+
+test('GC3 a group\'s X dismisses its Home Assistant notifications in Home Assistant', async (pnList) => {
+  const { hass, push } = __pnHass(() => false);
+  const el = mount({ keep_expanded: 'always', persistent_notifications: true, persistent_group: 'g', groups: [{ id: 'g', name: 'Grp', stack: false }],
+    alerts: [{ id: 'w', entity: 'binary_sensor.w', group: 'g' }] }, hass);
+  push({ type: 'current', notifications: { n1: pnList.n1 } });
+  await tick(10); await frames();
+  const x = () => el.shadowRoot.querySelector('.gh[data-gid="g"] [data-gclear]');
+  x().click(); await frames(); x().click();
+  await tick(10);
+  return { after: ids(el), calls: hass.calls.map((c) => `${c.d}.${c.s}:${c.data?.notification_id}`) };
+}, (r) => eq(r, { after: [], calls: ['persistent_notification.dismiss:n1'] }), pnList);
+
+test('GC4 no X on a heading whose alerts can\'t be dismissed', async () => {
+  const s = {};
+  ['a', 'b', 'c'].forEach((k) => (s[`binary_sensor.${k}`] = st(`binary_sensor.${k}`, 'on')));
+  const el = mount({ keep_expanded: 'always', groups: [{ id: 'g', name: 'Grp', stack: false, dismissible: false }],
+    alerts: [{ id: 'a', entity: 'binary_sensor.a' }, { id: 'b', entity: 'binary_sensor.b', group: 'g' }, { id: 'c', entity: 'binary_sensor.c', group: 'g' }] }, makeHass(s));
+  await tick(30); await frames();
+  return { head: !!el.shadowRoot.querySelector('.gh:not(.off)'), x: !!el.shadowRoot.querySelector('[data-gclear]') };
+}, (r) => eq(r, { head: true, x: false }));
+
+test('CV1 with height set: a chevron shows while more is below, hides at the end, and a tap scrolls', async () => {
+  const s = {};
+  const alerts = ['a', 'b', 'c', 'd', 'e'].map((k) => ((s[`binary_sensor.${k}`] = st(`binary_sensor.${k}`, 'on')), { id: k, entity: `binary_sensor.${k}`, message: 'A message' }));
+  const el = mount({ keep_expanded: 'always', height: '150px', alerts }, makeHass(s));
+  await tick(30); await frames(); await tick(450);
+  const more = el.shadowRoot.querySelector('.more.down');
+  const sc = el.shadowRoot.querySelector('.scroller');
+  const start = !more.classList.contains('off');
+  sc.scrollTop = sc.scrollHeight;
+  await frames(); await tick(30);
+  const end = more.classList.contains('off');
+  sc.scrollTop = 0;
+  await frames(); await tick(30);
+  const back = !more.classList.contains('off');
+  more.click();
+  await tick(800);
+  return { start, end, back, scrolled: sc.scrollTop > 0 };
+}, (r) => eq(r, { start: true, end: true, back: true, scrolled: true }));
+
+test('CV2 no chevron when nothing is cut off, without height, or while the stack is closed', async () => {
+  const s = {};
+  const mk = (n) => ['a', 'b', 'c', 'd', 'e'].slice(0, n).map((k) => ((s[`binary_sensor.${k}`] = st(`binary_sensor.${k}`, 'on')), { id: k, entity: `binary_sensor.${k}` }));
+  const out = [];
+  for (const cfg of [{ keep_expanded: 'always', height: '600px', alerts: mk(2) }, { keep_expanded: 'always', alerts: mk(5) }, { height: '150px', alerts: mk(5) }]) {
+    const el = mount(cfg, makeHass(s));
+    await tick(30); await frames(); await tick(450);
+    out.push(['down', 'side'].map((k) => el.shadowRoot.querySelector(`.more.${k}`).classList.contains('off')).every(Boolean));
+    el.remove();
+  }
+  return out;
+}, (r) => eq(r, [true, true, true]));
+
+test('CV3 side by side: a chevron at the edge the row opens toward, while more lies that way', async () => {
+  const s = {};
+  const alerts = ['a', 'b', 'c', 'd'].map((k) => ((s[`binary_sensor.${k}`] = st(`binary_sensor.${k}`, 'on')), { id: k, entity: `binary_sensor.${k}` }));
+  const out = {};
+  for (const expand_to of ['right', 'left']) {
+    const el = mount({ keep_expanded: 'always', layout: 'horizontal', item_width: 200, expand_to, alerts }, makeHass(s));
+    await tick(30); await frames(); await tick(450);
+    const more = el.shadowRoot.querySelector('.more.side');
+    const sc = el.shadowRoot.querySelector('.scroller');
+    const start = { on: !more.classList.contains('off'), left: more.classList.contains('left'), down: el.shadowRoot.querySelector('.more.down').classList.contains('off') };
+    sc.scrollLeft = expand_to === 'left' ? 0 : sc.scrollWidth;
+    await frames(); await tick(30);
+    out[expand_to] = { ...start, end: more.classList.contains('off') };
+    el.remove();
+  }
+  return out;
+}, (r) => eq(r, { right: { on: true, left: false, down: true, end: true }, left: { on: true, left: true, down: true, end: true } }));
+
+test('CV4 with reduced motion, a chevron tap scrolls straight away', async () => {
+  const mm = window.matchMedia;
+  window.matchMedia = (q) => ({ matches: /reduce/.test(q), media: q, addEventListener() {}, removeEventListener() {}, addListener() {}, removeListener() {} });
+  try {
+    const s = {};
+    const alerts = ['a', 'b', 'c', 'd', 'e'].map((k) => ((s[`binary_sensor.${k}`] = st(`binary_sensor.${k}`, 'on')), { id: k, entity: `binary_sensor.${k}`, message: 'A message' }));
+    const el = mount({ keep_expanded: 'always', height: '150px', alerts }, makeHass(s));
+    await tick(30); await frames(); await tick(450);
+    const sc = el.shadowRoot.querySelector('.scroller');
+    el.shadowRoot.querySelector('.more.down').click();
+    return sc.scrollTop > 0;
+  } finally {
+    window.matchMedia = mm;
+  }
+}, (r) => r === true);
+
+// ---------- 1.0.0 build 2: GPT's audit of build 1 ----------
+// R1: 0.9.3 and 0.9.4 have `.scroller` as a direct child of `.wrap`; build 1's `.sbox` wrapper stops a user's
+// `.wrap > .scroller` style from matching.
+test('AU40 a styles rule on .wrap > .scroller still applies (as in 0.9.x)', async () => {
+  const s = {};
+  const alerts = ['a', 'b', 'c'].map((k) => ((s[`binary_sensor.${k}`] = st(`binary_sensor.${k}`, 'on')), { id: k, entity: `binary_sensor.${k}` }));
+  const el = mount({ keep_expanded: 'always', styles: '.wrap > .scroller { border-top: 7px solid red; max-height: 100px !important; overflow-y: auto; }', alerts }, makeHass(s));
+  await tick(30); await frames(); await tick(450);
+  const sc = el.shadowRoot.querySelector('.scroller');
+  const cs = getComputedStyle(sc);
+  return { child: sc.parentElement.classList.contains('wrap'), border: cs.borderTopWidth, h: sc.clientHeight };
+}, (r) => eq(r, { child: true, border: '7px', h: 100 }));
+
+test('AU40b (control) the chevrons still sit over the scroller and follow it', async () => {
+  const s = {};
+  const alerts = ['a', 'b', 'c', 'd', 'e'].map((k) => ((s[`binary_sensor.${k}`] = st(`binary_sensor.${k}`, 'on')), { id: k, entity: `binary_sensor.${k}`, message: 'A message' }));
+  const el = mount({ title: 'Home', keep_expanded: 'always', height: '150px', alerts }, makeHass(s));
+  await tick(30); await frames(); await tick(450);
+  const sc = el.shadowRoot.querySelector('.scroller').getBoundingClientRect();
+  const dn = el.shadowRoot.querySelector('.more.down');
+  const d = dn.getBoundingClientRect();
+  return { on: !dn.classList.contains('off'), inside: d.top >= sc.top && d.bottom <= sc.bottom, nearBottom: Math.round(sc.bottom - d.bottom) };
+}, (r) => eq(r, { on: true, inside: true, nearBottom: 8 }));
+
+// R2: folding a group hides its heading, but a pending "Clear?" stayed armed: reopened within 3 s, one tap cleared it.
+test('AU41 folding a group cancels its pending Clear confirmation', async () => {
+  const s = {};
+  const alerts = ['a', 'b', 'c'].map((k) => ((s[`binary_sensor.${k}`] = st(`binary_sensor.${k}`, 'on')), { id: k, entity: `binary_sensor.${k}`, group: k === 'c' ? undefined : 'g' }));
+  const el = mount({ keep_expanded: 'always', groups: [{ id: 'g' }], alerts }, makeHass(s));
+  await frames();
+  const head = () => el._heads.get('g');
+  el._items.get('a:binary_sensor.a').click(); await frames();
+  head().querySelector('[data-gclear]').click(); await frames();
+  head().querySelector('[data-gless]').click(); await frames();
+  const folded = el._confirming;
+  el._items.get('a:binary_sensor.a').click(); await frames();
+  const label = head().querySelector('[data-gclear]').textContent;
+  head().querySelector('[data-gclear]').click(); await frames();
+  return { folded, label, after: ids(el), confirming: el._confirming };
+}, (r) => eq(r, { folded: null, label: '', after: ['a:binary_sensor.a', 'b:binary_sensor.b', 'c:binary_sensor.c'], confirming: 'gclear|g' }));
+
+test('AU41b keep_expanded: wide folding the list (card got narrower) cancels a group Clear confirmation', async () => {
+  const s = {};
+  const alerts = ['a', 'b', 'c'].map((k) => ((s[`binary_sensor.${k}`] = st(`binary_sensor.${k}`, 'on')), { id: k, entity: `binary_sensor.${k}`, group: k === 'c' ? undefined : 'g' }));
+  const el = mount({ keep_expanded: 'wide', groups: [{ id: 'g' }], alerts }, makeHass(s));
+  el.style.display = 'block'; el.style.width = '900px';
+  await tick(30); await frames();
+  el._items.get('a:binary_sensor.a').click(); await frames();
+  el._heads.get('g').querySelector('[data-gclear]').click(); await frames();
+  el.style.width = '400px'; await tick(30); await frames();
+  return { expanded: el._expanded, confirming: el._confirming };
+}, (r) => eq(r, { expanded: false, confirming: null }));
+
+test('AU41c (control) an open group still clears with two taps', async () => {
+  const s = {};
+  const alerts = ['a', 'b', 'c'].map((k) => ((s[`binary_sensor.${k}`] = st(`binary_sensor.${k}`, 'on')), { id: k, entity: `binary_sensor.${k}`, group: k === 'c' ? undefined : 'g' }));
+  const el = mount({ keep_expanded: 'always', groups: [{ id: 'g' }], alerts }, makeHass(s));
+  await frames();
+  el._items.get('a:binary_sensor.a').click(); await frames();
+  el._heads.get('g').querySelector('[data-gclear]').click(); await frames();
+  const label = el._heads.get('g').querySelector('[data-gclear]').textContent;
+  el._heads.get('g').querySelector('[data-gclear]').click(); await frames();
+  return { label, after: ids(el) };
+}, (r) => eq(r, { label: 'Clear?', after: ['c:binary_sensor.c'] }));
+
+// R3: the action-confirm cleanup (`<alert id>:<n>`) also matched `gclear|room:1` and dropped it on every render.
+test('AU42 a group whose ID ends in :<number> clears from its heading', async () => {
+  const s = {};
+  const alerts = ['a', 'b'].map((k) => ((s[`binary_sensor.${k}`] = st(`binary_sensor.${k}`, 'on')), { id: k, entity: `binary_sensor.${k}`, group: 'room:1' }));
+  const el = mount({ keep_expanded: 'always', groups: [{ id: 'room:1', stack: false }], alerts }, makeHass(s));
+  await frames();
+  const x = () => el._heads.get('room:1').querySelector('[data-gclear]');
+  x().click(); await frames();
+  const first = { confirming: el._confirming, label: x().textContent };
+  x().click(); await frames();
+  return { first, after: ids(el) };
+}, (r) => eq(r, { first: { confirming: 'gclear|room:1', label: 'Clear?' }, after: [] }));
+
+test('AU42b (control) an action confirmation still ends when its alert goes', async () => {
+  const s = { 'lock.f': st('lock.f', 'unlocked'), 'binary_sensor.w': st('binary_sensor.w', 'on') };
+  const hass = makeHass(s);
+  const el = mount({ keep_expanded: 'always', alerts: [
+    { id: 'lock', entity: 'lock.f', state: 'unlocked', actions: [{ name: 'Lock', confirm: true, tap_action: { action: 'perform-action', perform_action: 'lock.lock' } }] },
+    { id: 'w', entity: 'binary_sensor.w' },
+  ] }, hass);
+  await frames();
+  el.shadowRoot.querySelector('[data-act]').click(); await frames();
+  const armed = el._confirming;
+  el.hass = { ...hass, states: { ...s, 'lock.f': st('lock.f', 'locked') } }; await frames();
+  return { armed, after: el._confirming };
+}, (r) => eq(r, { armed: 'act|lock:lock.f:0', after: null }));
+
+// R4: a left-opening row counted the scroller's padding twice, so two fitting columns showed a left chevron.
+test('AU43 side by side, two columns that fit: no chevron either way, nothing to scroll', async () => {
+  const s = {};
+  const alerts = ['a', 'b'].map((k) => ((s[`binary_sensor.${k}`] = st(`binary_sensor.${k}`, 'on')), { id: k, entity: `binary_sensor.${k}` }));
+  const out = {};
+  for (const expand_to of ['right', 'left']) {
+    const el = mount({ keep_expanded: 'always', layout: 'horizontal', item_width: 200, expand_to, alerts }, makeHass(s));
+    el.style.display = 'block'; el.style.width = '450px';
+    await tick(30); await frames(); await tick(450);
+    const sc = el.shadowRoot.querySelector('.scroller');
+    out[expand_to] = { more: !el.shadowRoot.querySelector('.more.side').classList.contains('off'), extra: sc.scrollWidth - sc.clientWidth };
+    el.remove();
+  }
+  return out;
+}, (r) => eq(r, { right: { more: false, extra: 0 }, left: { more: false, extra: 0 } }));
+
+// ---------- 1.0.0 build 3: GPT's audit of build 2 ----------
+// B2-1: the overlay with the chevrons follows the scroller from _updateMore, which a height-only change didn't call
+// (the resize observer skipped .wrap and .scroller entries whose width hadn't changed).
+// The `height` with a variable stands in for a viewport-relative height (30vh) when the window gets shorter.
+const au44 = async (change) => {
+  const s = {};
+  const alerts = ['a', 'b', 'c', 'd', 'e', 'f'].map((k) => ((s[`binary_sensor.${k}`] = st(`binary_sensor.${k}`, 'on')), { id: k, entity: `binary_sensor.${k}`, message: 'A message' }));
+  const el = mount({ title: 'Home', keep_expanded: 'always', height: 'var(--t, 280px)', alerts }, makeHass(s));
+  el.style.display = 'block'; el.style.width = '450px';
+  await tick(30); await frames(); await tick(450);
+  const box = () => {
+    const sc = el.shadowRoot.querySelector('.scroller').getBoundingClientRect();
+    const d = el.shadowRoot.querySelector('.more.down').getBoundingClientRect();
+    return { h: Math.round(sc.height), top: Math.round(sc.top), gap: Math.round(sc.bottom - d.bottom) };
+  };
+  const before = box();
+  el.style.setProperty(change[0], change[1]);
+  await tick(30); await frames(); await frames();
+  const after = box();
+  return { moved: after.h !== before.h || after.top !== before.top, gap: after.gap };
+};
+test('AU44 the chevron stays on the list when only its height changes', au44, (r) => eq(r, { moved: true, gap: 8 }), ['--t', '160px']);
+test('AU44b the chevron stays on the list when only the header grows', au44, (r) => eq(r, { moved: true, gap: 8 }), ['--nsc-fs-header', '40px']);
+
+// B2-2: an action's "Confirm?" key was "<alert id>:<button>"; an alert ID starting with "gclear|" made it look like a
+// group clear, which _render then dropped. Action keys now have their own prefix.
+test('AU45 an action confirms on an alert whose ID starts with gclear|', async () => {
+  const hass = makeHass({ 'binary_sensor.a': st('binary_sensor.a', 'on') });
+  const el = mount({ keep_expanded: 'always', alerts: [{ id: 'gclear|room', entity: 'binary_sensor.a', actions: [{ name: 'Run', confirm: true, tap_action: { action: 'perform-action', perform_action: 'script.example' } }] }] }, hass);
+  await frames();
+  const btn = () => el.shadowRoot.querySelector('[data-act]');
+  btn().click(); await frames();
+  const label = btn().textContent;
+  btn().click(); await frames(); await tick();
+  return { label, calls: hass.calls.length };
+}, (r) => eq(r, { label: 'Confirm?', calls: 1 }));
+
+test('AU45b (control) action confirms still work on IDs with | or :<number>, next to a group clear', async () => {
+  const s = { 'binary_sensor.a': st('binary_sensor.a', 'on'), 'binary_sensor.b': st('binary_sensor.b', 'on'), 'binary_sensor.c': st('binary_sensor.c', 'on') };
+  const hass = makeHass(s);
+  const run = { name: 'Run', confirm: true, tap_action: { action: 'perform-action', perform_action: 'script.example' } };
+  const el = mount({ keep_expanded: 'always', groups: [{ id: 'g', stack: false }], alerts: [
+    { id: 'room|part', entity: 'binary_sensor.a', group: 'g', actions: [run] },
+    { id: 'room:1', entity: 'binary_sensor.b', group: 'g', actions: [run] },
+    { id: 'c', entity: 'binary_sensor.c' },
+  ] }, hass);
+  await frames();
+  const btns = () => [...el.shadowRoot.querySelectorAll('[data-act]')];
+  const out = [];
+  for (const i of [0, 1]) {
+    btns()[i].click(); await frames();
+    out.push(btns()[i].textContent);
+    btns()[i].click(); await frames(); await tick();
+  }
+  // A group clear arms and a pending action confirm on another card doesn't disturb it.
+  el._heads.get('g').querySelector('[data-gclear]').click(); await frames();
+  return { out, calls: hass.calls.length, group: el._confirming };
+}, (r) => eq(r, { out: ['Confirm?', 'Confirm?'], calls: 2, group: 'gclear|g' }));
+
+
+// ---------- 1.0.0 build 4: GPT's audit of build 3 ----------
+// B3-1: a pending action confirm survived its alert going away when another live alert's ID was a prefix of
+// the removed one ("base:binary_sensor.a" vs "base:binary_sensor.a:binary_sensor.b"). _render matched with startsWith.
+test('AU46 an action confirm ends with its alert even when another alert ID is a prefix of it', async (long) => {
+  const on = (k, t) => st(`binary_sensor.${k}`, 'on', {}, t);
+  const s = { 'binary_sensor.a': on('a'), 'binary_sensor.b': on('b'), 'binary_sensor.c': on('c') };
+  const hass = makeHass(s);
+  const run = { name: 'Run', confirm: true, tap_action: { action: 'perform-action', perform_action: 'script.example' } };
+  const id = `${long}:binary_sensor.b`;
+  const el = mount({ keep_expanded: 'always', alerts: [
+    { id: 'base', entity: 'binary_sensor.a' },
+    { id: long, entity: 'binary_sensor.b', actions: [run] },
+    { id: 'sentinel', entity: 'binary_sensor.c' },
+  ] }, hass);
+  await frames();
+  const btn = () => el._items.get(id)?.querySelector('[data-act="0"]');
+  btn().click(); await frames();
+  const armed = el._confirming;
+  el.hass = { ...hass, states: { ...s, 'binary_sensor.b': st('binary_sensor.b', 'off') } }; await frames();
+  const absent = el._confirming;
+  el.hass = { ...hass, states: { ...s, 'binary_sensor.b': on('b', '2026-11-01T10:01:00Z') } }; await frames();
+  const label = btn().textContent;
+  btn().click(); await frames(); await tick();
+  return { armed: !!armed, absent, label, calls: hass.calls.length };
+}, (r) => eq(r, { armed: true, absent: null, label: 'Run', calls: 0 }), 'base:binary_sensor.a');
+test('AU46b (control) the same with an unrelated alert ID', async (long) => {
+  const on = (k, t) => st(`binary_sensor.${k}`, 'on', {}, t);
+  const s = { 'binary_sensor.a': on('a'), 'binary_sensor.b': on('b'), 'binary_sensor.c': on('c') };
+  const hass = makeHass(s);
+  const run = { name: 'Run', confirm: true, tap_action: { action: 'perform-action', perform_action: 'script.example' } };
+  const id = `${long}:binary_sensor.b`;
+  const el = mount({ keep_expanded: 'always', alerts: [
+    { id: 'base', entity: 'binary_sensor.a' },
+    { id: long, entity: 'binary_sensor.b', actions: [run] },
+    { id: 'sentinel', entity: 'binary_sensor.c' },
+  ] }, hass);
+  await frames();
+  const btn = () => el._items.get(id)?.querySelector('[data-act="0"]');
+  btn().click(); await frames();
+  const armed = el._confirming;
+  el.hass = { ...hass, states: { ...s, 'binary_sensor.b': st('binary_sensor.b', 'off') } }; await frames();
+  const absent = el._confirming;
+  el.hass = { ...hass, states: { ...s, 'binary_sensor.b': on('b', '2026-11-01T10:01:00Z') } }; await frames();
+  const label = btn().textContent;
+  btn().click(); await frames(); await tick();
+  return { armed: !!armed, absent, label, calls: hass.calls.length };
+}, (r) => eq(r, { armed: true, absent: null, label: 'Run', calls: 0 }), 'other');
+test('AU46c (control) a pending action confirm survives an ordinary state update while its alert stays', async () => {
+  const s = { 'binary_sensor.a': st('binary_sensor.a', 'on'), 'sensor.t': st('sensor.t', '20') };
+  const hass = makeHass(s);
+  const el = mount({ alerts: [{ id: 'a', entity: 'binary_sensor.a', actions: [{ name: 'Run', confirm: true, tap_action: { action: 'perform-action', perform_action: 'script.example' } }] }] }, hass);
+  await frames();
+  const btn = () => el.shadowRoot.querySelector('[data-act]');
+  btn().click(); await frames();
+  el.hass = { ...hass, states: { ...s, 'sensor.t': st('sensor.t', '21') } }; await frames();
+  const label = btn().textContent;
+  btn().click(); await frames(); await tick();
+  return { label, calls: hass.calls.length };
+}, (r) => eq(r, { label: 'Confirm?', calls: 1 }));
+
+// B3-2: a template reload (the source dashboard saved) rebuilt the alert's buttons but kept the pending confirm,
+// which named the button only by its index: the new button in that slot showed "Confirm?" and ran on one tap.
+const au47 = async (next) => {
+  const act = (n) => ({ name: n, confirm: true, tap_action: { action: 'perform-action', perform_action: `script.${n.toLowerCase()}` } });
+  const dash = (names) => ({ views: [{ cards: [{ type: 'custom:notification-stack-card', template_name: 'shared', alerts: [{ id: 'a', entity: 'binary_sensor.a', actions: names.map(act) }] }] }] });
+  const url = `tplconfirm-${next.join('-').toLowerCase()}`; // its own dashboard per check: the template store caches by dashboard
+  let conf = dash(['First', 'Second']);
+  let fetches = 0;
+  const hass = makeHass({ 'binary_sensor.a': st('binary_sensor.a', 'on') }, { callWS: () => (fetches++, Promise.resolve(conf)) });
+  // The template store subscribes to lovelace_updated once per page; let this check's hass hold that subscription.
+  TemplateStore.watching = false;
+  const el = mount({ templates: [`${url}/shared`] }, hass);
+  await frames(); await tick(350);
+  const btns = () => [...el.shadowRoot.querySelectorAll('[data-act]')];
+  btns()[0].click(); await frames();
+  const armed = btns()[0].textContent;
+  conf = dash(next);
+  hass._evSubs.forEach((f) => f({ data: { url_path: url } }));
+  await frames(); await tick(50); await frames();
+  const labels = btns().map((b) => b.textContent);
+  btns()[0].click(); await frames(); await tick();
+  return { fetches, armed, labels, calls: hass.calls.map((c) => c.s) };
+};
+test('AU47 a template reload that swaps the buttons cancels the old button\'s confirm', au47,
+  (r) => eq(r, { fetches: 2, armed: 'Confirm?', labels: ['Second', 'First'], calls: [] }), ['Second', 'First']);
+test('AU47b a template reload that removes the armed button cancels its confirm', au47,
+  (r) => eq(r, { fetches: 2, armed: 'Confirm?', labels: ['Second'], calls: [] }), ['Second']);
+test('AU47c (control) a template reload that leaves the armed button as it was keeps its confirm', au47,
+  (r) => eq(r, { fetches: 2, armed: 'Confirm?', labels: ['Confirm?', 'Second'], calls: ['first'] }), ['First', 'Second']);
+
+// ---------- 1.0.0 build 5: build 4's device test ----------
+// O1: side by side with `height`, a desktop (classic) scrollbar takes 10px of the list's height, so a row that fits
+// overflows by its bottom padding only. The down chevron counted that padding as "more below" and sat over a card's
+// button. Headless Chromium gives scrollbars no space, so `box-sizing: border-box` stands in for the scrollbar: the box
+// keeps its height and the list overflows by its padding only. `--h` is the row's height plus `extra`. The check also
+// holds with real scrollbars (P3 of build 5's audit: run with its classic.cjs).
+const cv5 = async (extra) => {
+  const s = {};
+  const alerts = ['a', 'b', 'c', 'd'].map((k) => ((s[`binary_sensor.${k}`] = st(`binary_sensor.${k}`, 'on')), { id: k, entity: `binary_sensor.${k}`, message: 'A message' }));
+  const el = mount({ keep_expanded: 'always', layout: 'horizontal', item_width: 200, height: 'var(--h, 600px)', styles: '.scroller.scroll { box-sizing: border-box; }', alerts }, makeHass(s));
+  el.style.display = 'block'; el.style.width = '450px';
+  await tick(30); await frames(); await tick(450);
+  const sc = el.shadowRoot.querySelector('.scroller');
+  // The scroller's own gutter (0 with hidden scrollbars, a real scrollbar's height otherwise) keeps `extra` the same.
+  el.style.setProperty('--h', `${el._stack.offsetHeight + extra + sc.offsetHeight - sc.clientHeight}px`);
+  await tick(30); await frames(); await frames();
+  // The lowest card against the bottom of what's visible (not the scroller's outer edge, which includes a scrollbar).
+  const lastCardCut = Math.round(Math.max(...[...el.shadowRoot.querySelectorAll('.item')].map((i) => i.getBoundingClientRect().bottom)) - (sc.getBoundingClientRect().top + sc.clientTop + sc.clientHeight));
+  return { scrolls: sc.scrollHeight > sc.clientHeight, cardCut: lastCardCut > 0, down: !el.shadowRoot.querySelector('.more.down').classList.contains('off') };
+};
+test('AU48 side by side with height, only the padding below the row cut off (desktop scrollbar): no down chevron', cv5,
+  (r) => eq(r, { scrolls: true, cardCut: false, down: false }), 3);
+test('AU48b (control) the same row with its cards cut off: the down chevron shows', cv5,
+  (r) => eq(r, { scrolls: true, cardCut: true, down: true }), -20);
+
 (async () => {
   const { browser, page, errors } = await open(SRC);
   let pass = 0;
@@ -2731,8 +3231,19 @@ test('AU39c (control) a notification message off the page leaves another card\'s
       el.shadowRoot.querySelectorAll('[data-act]')[0].click();
       el.shadowRoot.querySelectorAll('[data-act]')[1].click();
       await tick(50); await frames(); await tick(400);
+      // Below: a stack: false group under its heading (with its X), and the "more below" chevron.
+      const h2 = makeHass({ 'binary_sensor.k': st('binary_sensor.k', 'on', { friendly_name: 'Kitchen leak' }), 'binary_sensor.b': st('binary_sensor.b', 'on', { friendly_name: 'Bathroom leak' }),
+        'binary_sensor.g': st('binary_sensor.g', 'on', { friendly_name: 'Garage door' }), 'binary_sensor.p': st('binary_sensor.p', 'on', { friendly_name: 'Package' }) });
+      const el2 = mount({ title: 'Home', keep_expanded: 'always', height: '230px', groups: [{ id: 'leaks', name: 'Leaks', color: [33, 150, 243], stack: false }], alerts: [
+        { id: 'k', entity: 'binary_sensor.k', group: 'leaks', severity: 'critical', message: 'Water detected' },
+        { id: 'b', entity: 'binary_sensor.b', group: 'leaks', severity: 'critical', message: 'Water detected' },
+        { id: 'g', entity: 'binary_sensor.g', severity: 'warning', message: 'Open for 20 minutes' },
+        { id: 'p', entity: 'binary_sensor.p', message: 'Delivered to the front porch' },
+      ] }, h2);
+      el2.style.marginTop = '16px';
+      await tick(50); await frames(); await tick(500);
     });
-    await page.screenshot({ path: SHOT, clip: { x: 0, y: 0, width: 420, height: 420 } });
+    await page.screenshot({ path: SHOT, clip: { x: 0, y: 0, width: 420, height: 800 } });
   }
   await browser.close();
   process.exit(fails.length ? 1 : 0);

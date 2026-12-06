@@ -8,6 +8,6 @@ npx playwright install chromium
 node tests/run.js notification-stack-card.js
 ```
 
-Each test prints PASS or FAIL; the run exits non-zero if any fail. Add a screenshot path as a second argument to save a picture of action buttons in their busy and failed states.
+Each test prints PASS or FAIL; the run exits non-zero if any fail. Add a screenshot path as a second argument to save a picture of action buttons in their busy and failed states, and of a group heading with the "more below" chevron.
 
 These tests use stand-ins, not a real Home Assistant frontend, so check changes in Home Assistant too before a release.
