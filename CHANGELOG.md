@@ -1,6 +1,6 @@
 # Changelog
 
-## 1.0.0 — unreleased
+## 0.9.5 — 2026-12-06
 
 **New**
 
@@ -14,7 +14,7 @@
 
 **Fixes**
 
-- **Styles written for 0.9.x on `.wrap > .scroller` keep working.** The chevrons no longer wrap the list in an extra element.
+- **Styles written for 0.9.4 and earlier on `.wrap > .scroller` keep working.** The chevrons no longer wrap the list in an extra element.
 - **Folding a group cancels its "Clear?".** Before, reopening the group within 3 seconds left it armed, so one tap cleared the group. Folding the list (`keep_expanded: wide` on a card that got narrower) cancels it too.
 - **A group whose ID ends in a colon and a number (`room:1`) can be cleared from its heading.**
 - **A row opening to the left no longer shows a chevron when every alert fits.** It also no longer scrolls a few pixels.

@@ -1,5 +1,5 @@
 /*
- * notification-stack-card.js  v1.0.0
+ * notification-stack-card.js  v0.9.5
  * A lightweight, stacked, tap-to-expand notification card for Home Assistant, with a visual editor.
  *
  * Alerts come from rules (entity states) and, optionally, Home Assistant's persistent
@@ -17,7 +17,7 @@
  * updates while the alert is showing.
  */
 
-const NSC_VERSION = '1.0.0';
+const NSC_VERSION = '0.9.5';
 const CARD_TYPE = 'custom:notification-stack-card';
 
 const SEVERITY_RANK = { critical: 0, warning: 1, info: 2 };

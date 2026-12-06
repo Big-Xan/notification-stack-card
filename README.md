@@ -64,7 +64,7 @@ HACS adds the dashboard resource for you and updates its version on every update
 
 1. Download `notification-stack-card.js` from the [latest release](https://github.com/Big-Xan/notification-stack-card/releases/latest) and copy it to `/config/www/`.
 2. Add a dashboard resource: **Settings → Dashboards → ⋮ → Resources → Add resource**
-   - URL: `/local/notification-stack-card.js?v=0.9.4`
+   - URL: `/local/notification-stack-card.js?v=0.9.5`
    - Type: JavaScript module
 3. Reload the browser. Bump the `?v=` number after every update.
 
@@ -251,7 +251,7 @@ groups:
     zone_person: person.jane # default: whoever is viewing
 ```
 
-**Sub-stacks and headings.** In the expanded list, a group with two or more alerts showing either folds into a sub-stack (tap to open it) or, with `stack: false`, lists them open under a heading with its name and count. Either way they sit together. The X on an open heading clears that group's alerts (tap it twice), Home Assistant notifications included, and leaves the rest of the list open. With `show_header: false`, a `stack: false` group's alerts sit among the others, as before 1.0.
+**Sub-stacks and headings.** In the expanded list, a group with two or more alerts showing either folds into a sub-stack (tap to open it) or, with `stack: false`, lists them open under a heading with its name and count. Either way they sit together. The X on an open heading clears that group's alerts (tap it twice), Home Assistant notifications included, and leaves the rest of the list open. With `show_header: false`, a `stack: false` group's alerts sit among the others, as before 0.9.5.
 
 **Zones** follow the person linked to whoever is logged in. A device without a person (a wall tablet user, for example) uses the group's `zone_person`, then the card's `zone_person`. With no person at all, the group shows rather than hiding silently.
 
