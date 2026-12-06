@@ -1,5 +1,26 @@
 # Changelog
 
+## 1.0.0 — unreleased
+
+**New**
+
+- **A heading for groups that don't fold.** In the expanded list, a group with `stack: false` now lists its alerts together under a heading with its name and count, once two or more are showing. Its cards drop their group label, since the heading names it. Side by side, the heading spans the group's columns. `group_stacks: false` now does the same for every group.
+- **Clear a whole group.** An open group's heading (an opened sub-stack, or the new heading) has an X: tap it twice to dismiss that group's alerts, Home Assistant notifications included. The rest of the list stays open.
+- **"More below" chevrons.** With `height` set, a chevron at the bottom of the expanded list shows there's more to scroll to, and tapping it scrolls. Side by side, one sits at the edge the row opens toward. It hides at the end, and doesn't animate with reduced motion.
+
+**Changed**
+
+- **Groups with `stack: false`, and every group on a card with `group_stacks: false`, now get a heading** and their alerts sit together, instead of mixing with the other alerts. To keep the old look, add `show_header: false` to the group (in the editor: turn off **Show a heading above its alerts** in the group).
+
+**Fixes**
+
+- **Styles written for 0.9.x on `.wrap > .scroller` keep working.** The chevrons no longer wrap the list in an extra element.
+- **Folding a group cancels its "Clear?".** Before, reopening the group within 3 seconds left it armed, so one tap cleared the group. Folding the list (`keep_expanded: wide` on a card that got narrower) cancels it too.
+- **A group whose ID ends in a colon and a number (`room:1`) can be cleared from its heading.**
+- **A row opening to the left no longer shows a chevron when every alert fits.** It also no longer scrolls a few pixels.
+- **A button's "Confirm?" ends when its alert goes or the button changes.** Before, it stayed armed if another alert's ID began the same way, or if the template it came from was saved with its buttons changed, so one tap ran the button.
+- **No down chevron when only the space under the list is out of view.** Side by side with `height`, a desktop scrollbar could leave a few pixels of padding to scroll to, and the chevron showed over a card's button.
+
 ## 0.9.4 — 2026-11-07
 
 New layout options and Home Assistant templates. Existing configs keep working unchanged.

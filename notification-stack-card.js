@@ -1,5 +1,5 @@
 /*
- * notification-stack-card.js  v0.9.4
+ * notification-stack-card.js  v1.0.0
  * A lightweight, stacked, tap-to-expand notification card for Home Assistant, with a visual editor.
  *
  * Alerts come from rules (entity states) and, optionally, Home Assistant's persistent
@@ -17,7 +17,7 @@
  * updates while the alert is showing.
  */
 
-const NSC_VERSION = '0.9.4';
+const NSC_VERSION = '1.0.0';
 const CARD_TYPE = 'custom:notification-stack-card';
 
 const SEVERITY_RANK = { critical: 0, warning: 1, info: 2 };
@@ -415,7 +415,7 @@ const STYLE = `
 @media (prefers-reduced-motion: reduce) { :host { --nsc-duration: 0ms; } }
 
 /* isolation keeps the stack's z-index layering inside the card, so pop-ups and dialogs stay on top. */
-.wrap { display: flex; flex-direction: column; gap: 8px; max-width: 100%; box-sizing: border-box; isolation: isolate; }
+.wrap { display: flex; flex-direction: column; gap: 8px; max-width: 100%; box-sizing: border-box; isolation: isolate; position: relative; }
 
 .header {
   display: grid; grid-template-columns: minmax(0, 1fr) auto; align-items: center;
@@ -456,6 +456,25 @@ const STYLE = `
 .hbtn ha-icon { --mdc-icon-size: 16px; }
 .htitle .hbtn { font-weight: 600; }
 
+/* The chevrons sit over the scroller (not in it), so they stay put while the list scrolls. The overlay is kept on the
+   scroller's box from script, so the scroller stays a direct child of .wrap (as in 0.9.x) for users' styles. */
+.mbox { position: absolute; z-index: 2000; pointer-events: none; }
+.mbox .more:not(.off) { pointer-events: auto; }
+.more {
+  all: unset; box-sizing: border-box; cursor: pointer; position: absolute; z-index: 2000;
+  width: 28px; height: 28px; border-radius: 50%;
+  display: flex; align-items: center; justify-content: center;
+  color: var(--primary-text-color); background: var(--nsc-bg); border: var(--nsc-border); box-shadow: var(--nsc-shadow);
+  backdrop-filter: var(--nsc-blur); -webkit-backdrop-filter: var(--nsc-blur);
+  transition: opacity 200ms ease;
+}
+.more ha-icon { --mdc-icon-size: 20px; }
+.more.down { left: calc(50% - 14px); bottom: 8px; }
+.more.side { top: calc(50% - 14px); right: 4px; }
+.more.side.left { right: auto; left: 4px; }
+.more.off { opacity: 0; pointer-events: none; visibility: hidden; transition: opacity 200ms ease, visibility 0s 200ms; }
+@media (prefers-reduced-motion: reduce) { .more, .more.off { transition: none; } }
+.more:active { transform: scale(0.96); }
 .scroller.scroll { overflow-y: auto; overscroll-behavior: contain; padding: 2px 2px 6px; margin: -2px -2px 0; }
 .stack { position: relative; transition: height var(--nsc-duration) var(--nsc-ease); }
 /* Side by side: the row scrolls sideways; a notification is swiped up or down to dismiss it. */
@@ -590,7 +609,8 @@ const STYLE = `
   transition: transform var(--nsc-duration) var(--nsc-ease), opacity 250ms ease;
 }
 .gh.off { opacity: 0; pointer-events: none; }
-.gh .hbtn.fold { padding: 4px 6px; }
+.gh .hbtn.fold, .gh .hbtn.gclear { padding: 4px 6px; }
+.gh .hbtn.gclear.confirm { padding: 4px 10px; }
 .item.ingroup .grp { display: none; }
 .gh .gdot { width: 8px; height: 8px; border-radius: 50%; background: var(--nsc-accent); flex: 0 0 auto; }
 .gh .gname {
@@ -1354,19 +1374,24 @@ class NotificationStackCard extends HTMLElement {
     return visible;
   }
 
-  /** Expanded-list blocks: a single alert, or a group's alerts folded into a sub-stack. */
+  /**
+   * Expanded-list blocks: a single alert, a group's alerts folded into a sub-stack, or (`stack: false`, or the card's
+   * `group_stacks: false`) a group's alerts listed open under its heading (`open`). Either way a group with 2+ showing
+   * alerts sits together, where its first alert would be. A listed group with `show_header: false` stays as single alerts.
+   */
   _makeBlocks(alerts) {
-    if (this._config.group_stacks === false) return alerts.map((a) => ({ alerts: [a] }));
+    const listAll = this._config.group_stacks === false;
     const counts = new Map();
     alerts.forEach((a) => a.group && counts.set(a.group, (counts.get(a.group) || 0) + 1));
     const blocks = [];
     const byGroup = new Map();
     for (const a of alerts) {
       const g = a.group && this._groups.get(a.group);
-      if (g && g.stack !== false && counts.get(a.group) > 1) {
+      const listed = g && (listAll || g.stack === false);
+      if (g && counts.get(a.group) > 1 && (!listed || g.show_header !== false)) {
         let b = byGroup.get(a.group);
         if (!b) {
-          b = { gid: a.group, g, alerts: [] };
+          b = { gid: a.group, g, alerts: [], open: !!listed };
           byGroup.set(a.group, b);
           blocks.push(b);
         }
@@ -1374,8 +1399,13 @@ class NotificationStackCard extends HTMLElement {
       } else blocks.push({ alerts: [a] });
     }
     // With one group and nothing else, folding it would make the opened list look like the closed stack.
-    if (blocks.length === 1 && blocks[0].gid) return alerts.map((a) => ({ alerts: [a] }));
+    if (blocks.length === 1 && blocks[0].gid && !blocks[0].open) return alerts.map((a) => ({ alerts: [a] }));
     return blocks;
+  }
+
+  /** Whether a block shows open under its heading: a listed group, or a sub-stack the user opened. */
+  _isOpen(b) {
+    return !!b.gid && (b.open || this._openGroups.has(b.gid));
   }
 
   _scheduleWake() {
@@ -1400,6 +1430,10 @@ class NotificationStackCard extends HTMLElement {
       <div class="wrap">
         <div class="header" hidden><div class="htitle"></div><div class="hbtns"></div></div>
         <div class="scroller"><div class="stack no-anim"></div></div>
+        <div class="mbox">
+          <button class="more down off" data-more="down" aria-label="More below"><ha-icon icon="mdi:chevron-down"></ha-icon></button>
+          <button class="more side off" data-more="side" aria-label="More to the right"><ha-icon icon="mdi:chevron-right"></ha-icon></button>
+        </div>
         <div class="footer" hidden></div>
         <div class="empty" hidden></div>
       </div>`;
@@ -1411,6 +1445,9 @@ class NotificationStackCard extends HTMLElement {
     this._scroller = $('.scroller');
     this._stack = $('.stack');
     this._emptyEl = $('.empty');
+    this._moreDown = $('.more.down');
+    this._moreSide = $('.more.side');
+    this._mbox = $('.mbox');
     this._items = new Map();
     this._heads = new Map();
 
@@ -1475,6 +1512,8 @@ class NotificationStackCard extends HTMLElement {
     });
 
     this._stack.addEventListener('click', (ev) => this._onClick(ev));
+    this._moreDown.addEventListener('click', () => this._scrollMore(false));
+    this._moreSide.addEventListener('click', () => this._scrollMore(true));
     this._stack.addEventListener('pointerdown', (ev) => this._onPointerDown(ev));
     this._stack.addEventListener('pointermove', (ev) => this._onPointerMove(ev));
     this._stack.addEventListener('pointerup', (ev) => this._onPointerUp(ev, false));
@@ -1504,6 +1543,7 @@ class NotificationStackCard extends HTMLElement {
       'scroll',
       () => {
         if (this._leftRow) this._fromRight = Math.max(0, this._rowEnd() - this._scroller.clientWidth - this._scroller.scrollLeft);
+        this._updateMore();
       },
       { passive: true }
     );
@@ -1515,6 +1555,11 @@ class NotificationStackCard extends HTMLElement {
       this._ro = new ResizeObserver((entries) => {
         let layout = false;
         for (const e of entries) {
+          // The stack growing or shrinking (and its height animating) only changes whether there's more to scroll to.
+          if (e.target === this._stack) {
+            this._updateMore();
+            continue;
+          }
           const w = e.contentRect?.width || 0;
           const outer = e.target === this._wrap;
           if (!w || w === (outer ? this._lastW : this._lastSW)) continue;
@@ -1523,10 +1568,14 @@ class NotificationStackCard extends HTMLElement {
           layout = true;
           if (outer && this._keepExpanded(w) !== !!this._kept) this._refresh();
         }
+        // A height-only change (the list capped by a viewport-relative height, a taller header) moves or resizes the
+        // scroller without a relayout: keep the chevrons on it.
         if (layout) this._layout();
+        else this._updateMore();
       });
       this._ro.observe(this._wrap);
       this._ro.observe(this._scroller);
+      this._ro.observe(this._stack);
     }
   }
 
@@ -1569,7 +1618,17 @@ class NotificationStackCard extends HTMLElement {
     [...this._openGroups].forEach((gid) => !live.has(gid) && this._openGroups.delete(gid));
     // Open snooze options or a pending confirm end with their alert, so it comes back closed.
     if (this._snoozeOpen && !alerts.some((a) => a.id === this._snoozeOpen)) this._snoozeOpen = null;
-    if (/:\d+$/.test(this._confirming || '') && !alerts.some((a) => this._confirming.startsWith(`${a.id}:`))) {
+    // Action confirmations are "act|<alert id>:<button>", group clears "gclear|<group id>": either ID can hold any text.
+    // An action's ends unless that alert still has that button as it was armed (a template reload can change it).
+    const gclear = (this._confirming || '').startsWith('gclear|');
+    if ((this._confirming || '').startsWith('act|')) {
+      const cut = this._confirming.lastIndexOf(':');
+      const id = this._confirming.slice(4, cut);
+      const b = alerts.find((a) => a.id === id)?.actions?.[this._confirming.slice(cut + 1)];
+      if (!b || JSON.stringify(b) !== this._confirmDef) this._confirming = null;
+    }
+    // A group clear waiting for its second tap ends when the group's heading goes (the group or the list folds).
+    if (gclear && !(this._expanded && this._blocks.some((b) => `gclear|${b.gid}` === this._confirming && this._isOpen(b)))) {
       this._confirming = null;
     }
     // A folded stack never shows an opened card: one tapped open on its own folds back when a second alert arrives.
@@ -1678,7 +1737,16 @@ class NotificationStackCard extends HTMLElement {
       const color = cssColor(b.g.color);
       if (color) el.style.setProperty('--nsc-accent', color);
       else el.style.removeProperty('--nsc-accent');
-      const html = `<span class="gdot"></span><span class="gname" data-gless>${esc(b.g.name || b.gid)}</span><span class="count">${b.alerts.length}</span><button class="hbtn fold" data-gless aria-label="Fold ${esc(b.g.name || b.gid)}"><ha-icon icon="mdi:chevron-up"></ha-icon></button>`;
+      // A listed group (always open) has no fold button. An open heading clears its group with X (tap twice).
+      const name = esc(b.g.name || b.gid);
+      const confirm = this._confirming === `gclear|${b.gid}`;
+      const clear = b.alerts.some((a) => a.dismissible)
+        ? `<button class="hbtn gclear${confirm ? ' confirm' : ''}" data-gclear aria-label="Clear ${name}">${
+            confirm ? 'Clear?' : '<ha-icon icon="mdi:close"></ha-icon>'
+          }</button>`
+        : '';
+      const fold = b.open ? '' : `<button class="hbtn fold" data-gless aria-label="Fold ${name}"><ha-icon icon="mdi:chevron-up"></ha-icon></button>`;
+      const html = `<span class="gdot"></span><span class="gname"${b.open ? '' : ' data-gless'}>${name}</span><span class="count">${b.alerts.length}</span>${clear}${fold}`;
       if (el._html !== html) {
         el.innerHTML = html;
         el._html = html;
@@ -1698,6 +1766,46 @@ class NotificationStackCard extends HTMLElement {
   _rowEnd() {
     const cs = getComputedStyle(this._scroller);
     return this._stack.offsetWidth + (parseFloat(cs.paddingLeft) || 0) + (parseFloat(cs.paddingRight) || 0);
+  }
+
+  /**
+   * "More below" chevrons: while the expanded list scrolls (`height`) and more is below, one sits at the bottom; side by
+   * side, one at the edge the row opens toward while more lies that way. Measured against the stack itself, not
+   * scrollHeight/scrollWidth, which still include cards sliding in or out. "Below" means a card is cut off: the padding
+   * under the list doesn't count (a desktop scrollbar can leave only that to scroll to).
+   */
+  _updateMore() {
+    const s = this._scroller;
+    if (!this._moreDown || !s) return;
+    const cs = getComputedStyle(s);
+    const open = this._expanded && this._alerts.length > 1;
+    const cardsEnd = this._stack.offsetHeight + (parseFloat(cs.paddingTop) || 0);
+    const down = open && s.classList.contains('scroll') && s.scrollTop + s.clientHeight < cardsEnd - 2;
+    const toLeft = this._config.expand_to === 'left';
+    const max = this._rowEnd() - s.clientWidth;
+    const side = open && s.classList.contains('hscroll') && max > 2 && (toLeft ? s.scrollLeft > 2 : s.scrollLeft < max - 2);
+    const m = this._mbox.style;
+    const box = [s.offsetTop, s.offsetLeft, s.offsetWidth, s.offsetHeight].map((v) => `${v}px`);
+    ['top', 'left', 'width', 'height'].forEach((k, i) => m[k] !== box[i] && (m[k] = box[i]));
+    this._moreDown.classList.toggle('off', !down);
+    this._moreSide.classList.toggle('off', !side);
+    this._moreSide.classList.toggle('left', toLeft);
+    const icon = toLeft ? 'mdi:chevron-left' : 'mdi:chevron-right';
+    const label = toLeft ? 'More to the left' : 'More to the right';
+    const ic = this._moreSide.querySelector('ha-icon');
+    if (ic.getAttribute('icon') !== icon) ic.setAttribute('icon', icon);
+    if (this._moreSide.getAttribute('aria-label') !== label) this._moreSide.setAttribute('aria-label', label);
+  }
+
+  /** A chevron tapped: scroll most of a screen down, or one column toward the side the row opens. */
+  _scrollMore(side) {
+    const s = this._scroller;
+    const cfg = this._config;
+    const behavior = reducedMotion() ? 'auto' : 'smooth';
+    if (this._expanded) this._armAutoCollapse();
+    if (!side) return s.scrollBy({ top: Math.max(40, Math.round(s.clientHeight * 0.8)), behavior });
+    const step = Math.max(MIN_COL, Math.min(pxNumber(cfg.item_width) || DEFAULTS.item_width, s.clientWidth)) + 8;
+    s.scrollBy({ left: cfg.expand_to === 'left' ? -step : step, behavior });
   }
 
   /** Whether the list stays expanded: always, or while the card is at least `keep_expanded_width` wide. */
@@ -1753,7 +1861,7 @@ class NotificationStackCard extends HTMLElement {
         .map((b, j) => {
           if (!b) return '';
           const key = `${a.id}:${j}`;
-          const confirming = this._confirming === key;
+          const confirming = this._confirming === `act|${key}`;
           const busy = this._busy.has(key);
           const failed = this._failed === key;
           const label = confirming ? b.confirm_text || 'Confirm?' : failed ? 'Failed' : b.name || '';
@@ -1828,7 +1936,7 @@ class NotificationStackCard extends HTMLElement {
     if (sideFold) alerts.forEach((a) => widths.set(a.id, narrowed(cardW, n)));
     else if (side) {
       for (const b of this._blocks) {
-        const folded = b.gid && !this._openGroups.has(b.gid);
+        const folded = b.gid && !this._isOpen(b);
         b.alerts.forEach((a) => widths.set(a.id, folded ? narrowed(colW, b.alerts.length) : colW));
       }
     }
@@ -1849,7 +1957,7 @@ class NotificationStackCard extends HTMLElement {
     });
     // Cards in an open group hide their group label (the group's heading names it), so hide it before measuring.
     const inOpenGroup = new Set();
-    if (this._expanded) this._blocks.forEach((b) => b.gid && this._openGroups.has(b.gid) && b.alerts.forEach((a) => inOpenGroup.add(a.id)));
+    if (this._expanded) this._blocks.forEach((b) => this._isOpen(b) && b.alerts.forEach((a) => inOpenGroup.add(a.id)));
     this._items.forEach((el) => el.classList.toggle('ingroup', inOpenGroup.has(el.dataset.id)));
     this._items.forEach((el) => this._fitMessage(el));
     const H = new Map();
@@ -1950,9 +2058,11 @@ class NotificationStackCard extends HTMLElement {
     } else if (side) {
       // One column per alert; a folded group takes one column, an open one a column per alert under its heading.
       // Opening to the left, the first column is at the right edge and the row runs leftward.
-      const cols = this._blocks.reduce((c, b) => c + (b.gid && !this._openGroups.has(b.gid) ? 1 : b.alerts.length), 0);
+      const cols = this._blocks.reduce((c, b) => c + (b.gid && !this._isOpen(b) ? 1 : b.alerts.length), 0);
       rowW = Math.max(0, cols * (colW + gap) - gap);
-      if (toLeft) rowW = Math.max(rowW, cardW);
+      // At least as wide as the scroller's content box, so the row's padding isn't counted twice (see _rowEnd).
+      const sc = getComputedStyle(this._scroller);
+      if (toLeft) rowW = Math.max(rowW, cardW - (parseFloat(sc.paddingLeft) || 0) - (parseFloat(sc.paddingRight) || 0));
       const colX = (c) => (toLeft ? rowW - (c + 1) * colW - c * gap : c * (colW + gap));
       let c = 0;
       const col = (a, y, inGroup) => {
@@ -1966,7 +2076,7 @@ class NotificationStackCard extends HTMLElement {
           continue;
         }
         const head = this._heads.get(b.gid);
-        if (this._openGroups.has(b.gid)) {
+        if (this._isOpen(b)) {
           const span = b.alerts.length;
           this._placeHead(head, 0, true, toLeft ? colX(c + span - 1) : colX(c), span * (colW + gap) - gap);
           const top = (head?.offsetHeight || 28) + 4;
@@ -1984,7 +2094,7 @@ class NotificationStackCard extends HTMLElement {
           continue;
         }
         const head = this._heads.get(b.gid);
-        if (this._openGroups.has(b.gid)) {
+        if (this._isOpen(b)) {
           this._placeHead(head, y, true);
           y = list(b.alerts, y + (head?.offsetHeight || 28) + 4, true);
         } else {
@@ -2002,6 +2112,7 @@ class NotificationStackCard extends HTMLElement {
     if (leftRow) sc.scrollLeft = Math.max(0, this._rowEnd() - sc.clientWidth - fromRight);
     this._fromRight = fromRight;
     this._leftRow = leftRow;
+    this._updateMore();
     // Kept expanded, a tap elsewhere only closes what's open on top of the list (snooze options, an open
     // sub-stack, a confirm, a card tapped open).
     this._watchOutside(
@@ -2058,7 +2169,8 @@ class NotificationStackCard extends HTMLElement {
     const t = ev.target;
     const head = t.closest('.gh');
     if (head) {
-      if (t.closest('[data-gless]')) this._setGroupOpen(head.dataset.gid, false);
+      if (t.closest('[data-gclear]')) this._onClearGroup(head.dataset.gid);
+      else if (t.closest('[data-gless]')) this._setGroupOpen(head.dataset.gid, false);
       return;
     }
     const item = t.closest('.item');
@@ -2271,15 +2383,29 @@ class NotificationStackCard extends HTMLElement {
   _onClearAll() {
     if (this._confirming !== 'clear') return this._setConfirming('clear');
     this._haptic();
-    // Home Assistant notifications are cleared together; any that fail come back (see _dismiss).
-    const cleared = this._alerts.filter((a) => a.dismissible);
-    const pending = cleared.map((a) => this._dismiss(a, true)).filter(Boolean);
-    const local = cleared.filter((a) => a.kind !== 'pn').map((a) => a.id);
-    if (local.length) this._dismissed = mergeStore(this._keys.dismissed, this._dismissed, local, this);
+    this._clear(this._alerts.filter((a) => a.dismissible));
     this._confirming = null;
     this._expanded = false;
     this._openGroups.clear();
     this._refresh();
+  }
+
+  /** The X on an open group's heading: dismisses that group's alerts (tap twice). The rest of the list stays open. */
+  _onClearGroup(gid) {
+    const key = `gclear|${gid}`;
+    this._armAutoCollapse();
+    if (this._confirming !== key) return this._setConfirming(key);
+    this._haptic();
+    this._clear(this._alerts.filter((a) => a.group === gid && a.dismissible));
+    this._confirming = null;
+    this._refresh();
+  }
+
+  /** Dismisses these alerts together. Home Assistant notifications are dismissed there; any that fail come back (see _dismiss). */
+  _clear(cleared) {
+    const pending = cleared.map((a) => this._dismiss(a, true)).filter(Boolean);
+    const local = cleared.filter((a) => a.kind !== 'pn').map((a) => a.id);
+    if (local.length) this._dismissed = mergeStore(this._keys.dismissed, this._dismissed, local, this);
     if (pending.length > 1) {
       Promise.allSettled(pending).then((res) => {
         const failed = res.filter((r) => r.status === 'rejected').length;
@@ -2310,7 +2436,10 @@ class NotificationStackCard extends HTMLElement {
     if (!b) return;
     const key = `${alert.id}:${j}`;
     if (this._busy.has(key)) return;
-    if (b.confirm && this._confirming !== key) return this._setConfirming(key);
+    if (b.confirm && this._confirming !== `act|${key}`) {
+      this._confirmDef = JSON.stringify(b);
+      return this._setConfirming(`act|${key}`);
+    }
     if (this._confirming) this._setConfirming(null);
     this._haptic();
     const act = b.tap_action || b;
@@ -2759,6 +2888,7 @@ const LABELS = {
   severity: 'Severity',
   show_name: 'Show group name on cards',
   stack: 'Fold into a sub-stack',
+  show_heading: 'Show a heading above its alerts',
   dismissible: 'Dismissible',
   snoozable: 'Snoozable',
   tap_action: 'Tap action',
@@ -2785,6 +2915,8 @@ const LABELS = {
 };
 
 const HELPERS = {
+  group_stacks:
+    "Off: each group lists its alerts open under a heading instead (turn a group's heading off in its settings).",
   when_empty:
     'Hide: takes no space. Keep its space: invisible, but holds the height of the collapsed card so nothing below moves. Show: displays the empty text.',
   width: 'e.g. 360px or 90%. Blank fills the space.',
@@ -2827,6 +2959,8 @@ const ALERT_HELPERS = {
   id: 'Keeps dismiss/snooze memory if you reorder alerts.',
 };
 const GROUP_HELPERS = {
+  stack: 'Off: its alerts list open in the expanded list, under a heading with its name.',
+  show_heading: 'Name, count and an X that clears the group, above its alerts once two or more are showing. Off: its alerts mix with the others.',
   zone_person: 'Blank: whoever is viewing (or the card\'s person for zones).',
   quiet_critical: 'Turn off to hide critical alerts in this group during quiet hours too.',
   conditions: '- entity: input_boolean.guest_mode\n  state: "off"',
@@ -2837,8 +2971,8 @@ const ALERT_FORM_KEYS = [
   'state', 'state_not', 'above', 'below', 'attribute', 'conditions', 'dismissible', 'snoozable', 'tap_action',
 ];
 const GROUP_KEYS = [
-  'id', 'name', 'color', 'icon', 'background_color', 'text_color', 'severity', 'show_name', 'stack', 'dismissible', 'snoozable', 'tap_action',
-  'conditions', 'quiet_hours', 'zones', 'zone_mode', 'zone_person',
+  'id', 'name', 'color', 'icon', 'background_color', 'text_color', 'severity', 'show_name', 'stack', 'show_header', 'dismissible', 'snoozable',
+  'tap_action', 'conditions', 'quiet_hours', 'zones', 'zone_mode', 'zone_person',
 ];
 
 const schemaKeys = (schema) => schema.flatMap((s) => (s.schema ? schemaKeys(s.schema) : s.name ? [s.name] : []));
@@ -3545,12 +3679,16 @@ class NotificationStackCardEditor extends HTMLElement {
     );
     const groups = this._groups();
     const save = (next) => this._setList('groups', next);
-    const schema = [
+    // "Show a heading" only applies while the group lists open: stack off, or the card's group_stacks off.
+    const schema = (i) => () => [
       grid({ name: 'name', selector: sel.text }, { name: 'id', selector: sel.text }),
       grid({ name: 'color', selector: sel.color }, { name: 'icon', selector: sel.icon }),
       grid({ name: 'background_color', selector: sel.color }, { name: 'text_color', selector: sel.color }),
       { name: 'severity', selector: sel.select([{ value: '__default', label: 'Default (info)' }, ...SEVERITY_OPTIONS]) },
       grid({ name: 'show_name', selector: sel.bool }, { name: 'stack', selector: sel.bool }),
+      ...(this._topData().group_stacks === false || (this._groups()[i] || {}).stack === false
+        ? [{ name: 'show_heading', selector: sel.bool }]
+        : []),
       grid({ name: 'dismissible', selector: sel.bool }, { name: 'snoozable', selector: sel.bool }),
       { name: 'tap_action', selector: sel.action },
       expandable('q', 'Quiet hours', 'mdi:weather-night', [
@@ -3582,6 +3720,7 @@ class NotificationStackCardEditor extends HTMLElement {
       severity: validSeverity(g.severity) || '__default',
       show_name: g.show_name !== false,
       stack: g.stack !== false,
+      show_heading: g.show_header !== false,
       dismissible: g.dismissible !== false,
       snoozable: (g.snoozable ?? g.dismissible) !== false,
       tap_action: g.tap_action,
@@ -3604,6 +3743,7 @@ class NotificationStackCardEditor extends HTMLElement {
       if (validSeverity(v.severity)) g.severity = v.severity;
       if (v.show_name === false) g.show_name = false;
       if (v.stack === false) g.stack = false;
+      if (v.show_heading === false) g.show_header = false;
       if (v.dismissible === false) g.dismissible = false;
       if (v.snoozable !== (v.dismissible !== false)) g.snoozable = v.snoozable;
       if (v.tap_action?.action) g.tap_action = v.tap_action;
@@ -3640,7 +3780,7 @@ class NotificationStackCardEditor extends HTMLElement {
       const body = (b) => {
         b.appendChild(
           this._form(
-            schema,
+            schema(i),
             () => toForm(this._groups()[i] || {}),
             (v) => {
               const old = this._groups()[i];

@@ -22,7 +22,7 @@ One self-contained JavaScript file. No dependencies. Includes a visual editor.
 - **Stack that expands on tap**, with the most severe and newest alert on top and up to five cards peeking behind
 - **Keep it expanded** always, or only on wider screens, and lay the list out **side by side** in a row that scrolls sideways (wall tablets)
 - **Rules from entity states**: `state`, `state_not`, `above`, `below`, `attribute`, plus extra `conditions`
-- **Groups**: shared color, icon, severity, buttons, tap action and snooze options, plus **quiet hours**, **zones** and **sub-stacks**
+- **Groups**: shared color, icon, severity, buttons, tap action and snooze options, plus **quiet hours**, **zones**, **sub-stacks** or a **heading** above their alerts, and an X that **clears a whole group**
 - **Templates**: share one card's groups and alerts and reuse them on any dashboard, while each card keeps its own layout
 - **Combine**: one notification for several matching entities ("3 windows open")
 - **Home Assistant templates** (Jinja) in titles and messages, alongside the simple `{placeholders}`
@@ -32,6 +32,7 @@ One self-contained JavaScript file. No dependencies. Includes a visual editor.
 - Dismissed and snoozed alerts **come back when something new happens**
 - **Home Assistant persistent notifications**, dismissed in HA itself
 - **Matches your theme**: notifications are drawn as regular Home Assistant cards, so card themes like Frosted Glass apply
+- With a max height, a **chevron shows there's more below** (or to the side, side by side); tap it to scroll
 - Long messages can **scroll** instead of being cut off; one tap opens the stack and shows the full text
 - Header layout (alignment, padding, count and snoozed-chip positions), width, max heights, custom CSS
 - **In the card picker**: pick a lock or a leak, smoke, door or window sensor under *By entity* and a ready-made notification card is offered
@@ -158,7 +159,7 @@ For the YAML equivalents, see [Card options](#card-options), [Groups](#groups), 
 | `card_align` | `left` | Card position when `width` is set |
 | `collapsed_height` | none | Max height of the collapsed stack in px, peeking cards included. Peeks tighten first, then fewer cards peek, then the top card fades out at the bottom |
 | `compact` | `false` | While collapsed, hide buttons so the stack stays short. They appear when the stack opens, or with a first tap on a single card |
-| `height` | none | Max height of the expanded list; it scrolls past this. Side by side, up and down then scrolls the list instead of dismissing a notification; use its X |
+| `height` | none | Max height of the expanded list; it scrolls past this, with a chevron at the bottom (or at the side the row opens toward, side by side) while there's more to see. Tap it to scroll. Side by side, up and down then scrolls the list instead of dismissing a notification; use its X |
 | `max_peek` | `2` | Cards peeking behind the top card |
 | `peek_offset` | `10` | Pixels each peeking card shows (`0` stacks them exactly) |
 | `message_lines` | `2` | Message lines shown before the rest is cut off (tap to show all) |
@@ -176,7 +177,7 @@ For the YAML equivalents, see [Card options](#card-options), [Groups](#groups), 
 | `title_font_size` / `message_font_size` | `14` / `13` | Notification title and message text size (px) |
 | `group_font_size` | `10.5` | Group name size (px) |
 | `header_font_size` | `15` | Card header title size (px) |
-| `group_stacks` | `true` | Fold each group with 2+ alerts into a sub-stack in the expanded list |
+| `group_stacks` | `true` | Fold each group with 2+ alerts into a sub-stack in the expanded list. `false`: every group lists its alerts open under a heading instead, as with a group's `stack: false` (a group's `show_header: false` turns its heading off) |
 | `show_groups` | all | Only show these group IDs |
 | `show_ungrouped` | `true` | With `show_groups` set, also show alerts that have no group |
 | `zone_person` | viewer | Person used for zones when the viewer has no person (e.g. a wall tablet) |
@@ -232,7 +233,8 @@ groups:
     text_color: "#ffffff"            # optional, overrides the card's
     severity: info
     show_name: true
-    stack: true              # fold into a sub-stack in the expanded list
+    stack: true              # fold into a sub-stack in the expanded list; false lists them open under a heading
+    show_header: true        # with stack: false, the heading above them (false: they mix with the other alerts)
     dismissible: true
     snoozable: true
     tap_action:
@@ -248,6 +250,8 @@ groups:
     zone_mode: inside        # or outside: only while away from all of them
     zone_person: person.jane # default: whoever is viewing
 ```
+
+**Sub-stacks and headings.** In the expanded list, a group with two or more alerts showing either folds into a sub-stack (tap to open it) or, with `stack: false`, lists them open under a heading with its name and count. Either way they sit together. The X on an open heading clears that group's alerts (tap it twice), Home Assistant notifications included, and leaves the rest of the list open. With `show_header: false`, a `stack: false` group's alerts sit among the others, as before 1.0.
 
 **Zones** follow the person linked to whoever is logged in. A device without a person (a wall tablet user, for example) uses the group's `zone_person`, then the card's `zone_person`. With no person at all, the group shows rather than hiding silently.
 
